@@ -4,6 +4,12 @@
 
 namespace PAR
 {
+    struct Offset
+    {
+        std::string name;
+        RE::NiTransform delta;
+    };
+
     struct Override
     {
         std::string name;
@@ -28,6 +34,7 @@ namespace PAR
     {
         uint64_t priority;
         std::vector<Frame> frames;
+        std::vector<Offset> offsets;
         std::vector<Limit> limits;
 
         bool rotate;
@@ -56,6 +63,7 @@ namespace PAR
     private:
         uint64_t _priority;
         std::vector<std::vector<Override>> _frames;
+        std::vector<Offset> _offsets;
         std::vector<Limit> _limits;
 
         bool _rotate;
@@ -69,6 +77,9 @@ namespace PAR
 
     void from_json(const json& j, Override& o);
     void to_json(json& j, const Override& o);
+
+    void from_json(const json& j, Offset& o);
+    void to_json(json& j, const Offset& o);
 
     void from_json(const json& j, Limit& c);
     void to_json(json& j, const Limit& c);

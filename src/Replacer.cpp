@@ -2,9 +2,118 @@
 
 namespace PAR
 {
+	namespace
+	{
+		RE::NiMatrix3 IdentityMat()
+		{
+			RE::NiMatrix3 m{};
+			m.entry[0][0] = 1.f;
+			m.entry[0][1] = 0.f;
+			m.entry[0][2] = 0.f;
+			m.entry[1][0] = 0.f;
+			m.entry[1][1] = 1.f;
+			m.entry[1][2] = 0.f;
+			m.entry[2][0] = 0.f;
+			m.entry[2][1] = 0.f;
+			m.entry[2][2] = 1.f;
+			return m;
+		}
+
+		RE::NiMatrix3 MulMat(const RE::NiMatrix3& a, const RE::NiMatrix3& b)
+		{
+			RE::NiMatrix3 out{};
+			for (int r = 0; r < 3; ++r) {
+				for (int c = 0; c < 3; ++c) {
+					out.entry[r][c] =
+						a.entry[r][0] * b.entry[0][c] +
+						a.entry[r][1] * b.entry[1][c] +
+						a.entry[r][2] * b.entry[2][c];
+				}
+			}
+			return out;
+		}
+
+		RE::NiPoint3 MulMatVec(const RE::NiMatrix3& m, const RE::NiPoint3& v)
+		{
+			return RE::NiPoint3{
+				m.entry[0][0] * v.x + m.entry[0][1] * v.y + m.entry[0][2] * v.z,
+				m.entry[1][0] * v.x + m.entry[1][1] * v.y + m.entry[1][2] * v.z,
+				m.entry[2][0] * v.x + m.entry[2][1] * v.y + m.entry[2][2] * v.z
+			};
+		}
+
+		RE::NiTransform MulTransform(const RE::NiTransform& lhs, const RE::NiTransform& rhs)
+		{
+			// Match SAF semantics: result = lhs * rhs
+			// rot = lhs.rot * rhs.rot
+			// pos = lhs.pos + Rotate(lhs.rot, rhs.pos) * lhs.scale
+			// scale = lhs.scale * rhs.scale
+			RE::NiTransform out{};
+			out.rotate = MulMat(lhs.rotate, rhs.rotate);
+			out.translate = lhs.translate + (MulMatVec(lhs.rotate, rhs.translate) * lhs.scale);
+			out.scale = lhs.scale * rhs.scale;
+			return out;
+		}
+
+		void MatrixFromEulerYPR(RE::NiMatrix3& matrix, float yaw, float pitch, float roll)
+		{
+			// Copied from ScreenArcherMenu/SAF conventions.
+			// yaw/pitch/roll are radians.
+			const float sinX = std::sin(yaw);
+			const float cosX = std::cos(yaw);
+			const float sinY = std::sin(pitch);
+			const float cosY = std::cos(pitch);
+			const float sinZ = std::sin(roll);
+			const float cosZ = std::cos(roll);
+
+			auto& m = matrix.entry;
+			m[0][0] = cosY * cosZ;
+			m[1][0] = -cosY * sinZ;
+			m[2][0] = sinY;
+			m[0][1] = sinX * sinY * cosZ + sinZ * cosX;
+			m[1][1] = cosX * cosZ - sinX * sinY * sinZ;
+			m[2][1] = -sinX * cosY;
+			m[0][2] = sinX * sinZ - cosX * sinY * cosZ;
+			m[1][2] = cosX * sinY * sinZ + sinX * cosZ;
+			m[2][2] = cosX * cosY;
+		}
+
+			void MatrixFromEulerEXYZ(RE::NiMatrix3& matrix, float x, float y, float z)
+			{
+				// Extrinsic X->Y->Z: v' = Rz * Ry * Rx * v
+				const float sx = std::sin(x);
+				const float cx = std::cos(x);
+				const float sy = std::sin(y);
+				const float cy = std::cos(y);
+				const float sz = std::sin(z);
+				const float cz = std::cos(z);
+
+				RE::NiMatrix3 rx = IdentityMat();
+				rx.entry[1][1] = cx;
+				rx.entry[1][2] = -sx;
+				rx.entry[2][1] = sx;
+				rx.entry[2][2] = cx;
+
+				RE::NiMatrix3 ry = IdentityMat();
+				ry.entry[0][0] = cy;
+				ry.entry[0][2] = sy;
+				ry.entry[2][0] = -sy;
+				ry.entry[2][2] = cy;
+
+				RE::NiMatrix3 rz = IdentityMat();
+				rz.entry[0][0] = cz;
+				rz.entry[0][1] = -sz;
+				rz.entry[1][0] = sz;
+				rz.entry[1][1] = cz;
+
+				matrix = MulMat(MulMat(rz, ry), rx);
+			}
+	}
+
 	Replacer::Replacer(const ReplacerData& a_raw) :
 		_priority(a_raw.priority),
 		_frames(a_raw.frames),
+		_offsets(a_raw.offsets),
 		_limits(a_raw.limits),
 		_rotate(a_raw.rotate),
 		_translate(a_raw.translate),
@@ -40,6 +149,10 @@ namespace PAR
 			}
 		}
 
+		for (const auto& off : _offsets) {
+			_boneset.insert(off.name);
+		}
+
 		for (const auto& lim : _limits) {
 			_boneset.insert(lim.name);
 		}
@@ -47,7 +160,7 @@ namespace PAR
 
 	ReplacerData Replacer::GetData()
 	{
-		return ReplacerData{ _priority, _frames, _limits, _rotate, _translate, _scale };
+		return ReplacerData{ _priority, _frames, _offsets, _limits, _rotate, _translate, _scale };
 	}
 
 	void MatToEulerYXZ(const RE::NiMatrix3& Rot, RE::NiPoint3& angles)
@@ -123,6 +236,24 @@ namespace PAR
 			}
 		}
 
+		if (not _offsets.empty()) {
+			for (const auto& off : _offsets) {
+				if (const auto node = a_obj->GetObjectByName(off.name)) {
+					RE::NiTransform delta = off.delta;
+					if (!_rotate) {
+						delta.rotate = IdentityMat();
+					}
+					if (!_translate) {
+						delta.translate = RE::NiPoint3{ 0.f, 0.f, 0.f };
+					}
+					if (!_scale) {
+						delta.scale = 1.f;
+					}
+					node->local = MulTransform(node->local, delta);
+				}
+			}
+		}
+
 		for (const auto& lim : _limits) {
 			if (const auto node = a_obj->GetObjectByName(lim.name)) {
 				if (_rotate) {
@@ -130,8 +261,8 @@ namespace PAR
 					MatToEulerYXZ(node->local.rotate, eulers);
 					for (int i = 0; i < 3; ++i) {
 						eulers[i] = Saturate(eulers[i], lim.rotate_low[i], lim.rotate_high[i]);
-						EulerYXZToMat(node->local.rotate, eulers);
 					}
+					EulerYXZToMat(node->local.rotate, eulers);
 				}
 				if (_translate) {
 					for (int i = 0; i < 3; ++i) {
@@ -158,8 +289,8 @@ namespace PAR
 			logger::error("{}: must have conditions", a_file);
 		}
 
-		if (_frames.empty() && _limits.empty()) {
-			logger::error("{}: no frames nor limits found", a_file);
+		if (_frames.empty() && _offsets.empty() && _limits.empty()) {
+			logger::error("{}: no frames, offsets, nor limits found", a_file);
 			valid = false;
 		}
 
@@ -175,6 +306,14 @@ namespace PAR
 					valid = false;
 					break;
 				}
+			}
+		}
+
+		for (const auto& off : _offsets) {
+			if (off.name.empty()) {
+				logger::error("{}: offset with no node found", a_file);
+				valid = false;
+				break;
 			}
 		}
 
@@ -220,6 +359,46 @@ namespace PAR
 		o.transform.scale = j.value("scale", 1.f);
 	}
 
+	void from_json(const json& j, Offset& o)
+	{
+		o.name = j.value("name", "");
+		o.delta.rotate = IdentityMat();
+		o.delta.translate = RE::NiPoint3{ 0.f, 0.f, 0.f };
+		o.delta.scale = j.value("scale", 1.f);
+
+		if (j.contains("translate")) {
+			o.delta.translate = RE::NiPoint3{
+				j["translate"].value("x", 0.f),
+				j["translate"].value("y", 0.f),
+				j["translate"].value("z", 0.f)
+			};
+		}
+
+		// Rotation delta
+		// - If "rotate_ypr" is provided, treat it as SAM UI (Yaw/Pitch/Roll) degrees.
+		// - Else if "rotate_exyz" is provided, treat it as SAM YAML export (extrinsic XYZ) degrees.
+		// - Else if "rotate" is provided, treat it as PAR EulerYXZ degrees.
+		if (j.contains("rotate_ypr")) {
+			const auto arr = j.value("rotate_ypr", std::array<float, 3>{ 0.f, 0.f, 0.f });
+			MatrixFromEulerYPR(
+				o.delta.rotate,
+				RE::deg_to_rad(arr[0]),
+				RE::deg_to_rad(arr[1]),
+				RE::deg_to_rad(arr[2]));
+		} else if (j.contains("rotate_exyz")) {
+			const auto arr = j.value("rotate_exyz", std::array<float, 3>{ 0.f, 0.f, 0.f });
+			MatrixFromEulerEXYZ(
+				o.delta.rotate,
+				RE::deg_to_rad(arr[0]),
+				RE::deg_to_rad(arr[1]),
+				RE::deg_to_rad(arr[2]));
+		} else if (j.contains("rotate")) {
+			const auto arr = j.value("rotate", std::array<float, 3>{ 0.f, 0.f, 0.f });
+			RE::NiPoint3 eulers{ RE::deg_to_rad(arr[0]), RE::deg_to_rad(arr[1]), RE::deg_to_rad(arr[2]) };
+			EulerYXZToMat(o.delta.rotate, eulers);
+		}
+	}
+
 	void to_json(json& j, const Override& o)
 	{
 		j = json{
@@ -232,6 +411,21 @@ namespace PAR
 					{ "z", o.transform.translate.z },
 				} },
 			{ "scale", o.transform.scale }
+		};
+	}
+
+	void to_json(json& j, const Offset& o)
+	{
+		j = json{
+			{ "name", o.name },
+			{ "rotate", o.delta.rotate.entry },
+			{ "translate",
+				json{
+					{ "x", o.delta.translate.x },
+					{ "y", o.delta.translate.y },
+					{ "z", o.delta.translate.z },
+				} },
+			{ "scale", o.delta.scale }
 		};
 	}
 
@@ -278,6 +472,7 @@ namespace PAR
 	{
 		r.priority = j.value("priority", 0);
 		r.frames = j.value("frames", std::vector<Frame>{});
+		r.offsets = j.value("offsets", std::vector<Offset>{});
 		r.limits = j.value("limits", std::vector<Limit>{});
 		r.conditions = j.value("conditions", std::vector<std::string>{});
 		r.refs = j.value("refs", std::unordered_map<std::string, std::string>{});
@@ -296,6 +491,7 @@ namespace PAR
 			{ "scale", r.scale },
 			{ "refs", r.refs },
 			{ "frames", r.frames },
+			{ "offsets", r.offsets },
 			{ "limits", r.limits }
 		};
 	}

@@ -1,0 +1,32 @@
+{
+  "priority": 100,
+  "conditions": [
+    "WornHasKeyword zad_DeviousAnkleShackles == 1 AND",
+    "GetActorValue Paralysis == 0 AND"
+  ],
+  "rotate": true,
+  "translate": true,
+  "scale": false,
+  "offsets": [
+    {
+      "name": "NPC L Thigh [LThg]",
+      "rotate_exyz": [-23.08485, 25.889603, -9.9700775],
+      "translate": { "x": -0.39021948, "y": -1.4991376, "z": -2.6469421 }
+    },
+    {
+      "name": "NPC R Thigh [RThg]",
+      "rotate_exyz": [-10.929432, -23.22641, 26.726784],
+      "translate": { "x": 0.39030665, "y": -1.4991263, "z": -2.6469011 }
+    },
+    {
+      "name": "NPC L Calf [LClf]",
+      "rotate_exyz": [21.998951, -18.271915, 10.169349],
+      "translate": { "x": -2.1743255, "y": 0.2471151, "z": 2.3484178 }
+    },
+    {
+      "name": "NPC R Calf [RClf]",
+      "rotate_exyz": [21.992472, 18.23841, -10.135862],
+      "translate": { "x": 2.1739495, "y": 0.24796873, "z": 2.348839 }
+    }
+  ]
+}
